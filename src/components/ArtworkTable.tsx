@@ -16,27 +16,48 @@ export default function ArtworkTable() {
 
   const { getSelectedIdsForPage, setAllRowsOnPage } = usePersistentSelection();
 
-  // Load data for 1-based page
-  const loadPage = async (page: number) => {
-    setLoading(true);
-    try {
-      const res = await fetch(`https://api.artic.edu/api/v1/artworks?page=${page}&limit=${ROWS_PER_PAGE}`);
-      const result = await res.json();
-      setArtworks(result.data);
-      setTotal(result.pagination.total);
-    } catch (err) {
-      console.error(err);
-      setArtworks([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [sample, setSample] = useState(false);
 
   useEffect(() => {
-    loadPage(1);
-  }, []);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6500);
+    let active = true;
+    const offset = currentPage * ROWS_PER_PAGE;
+    async function load() {
+      setLoading(true);
+      try {
+        if (!sample) {
+          const res = await fetch(
+            `https://api.artic.edu/api/v1/artworks?page=${currentPage + 1}&limit=${ROWS_PER_PAGE}&fields=id,title,place_of_origin,artist_display,inscriptions,date_start,date_end`,
+            { signal: controller.signal }
+          );
+          if (!res.ok) throw new Error('Museum unavailable');
+          const result = await res.json();
+          if (!Array.isArray(result.data) || !result.data.length || !Number.isInteger(result.pagination?.total) || result.pagination.total <= offset)
+            throw new Error('No artwork returned');
+          if (active) {
+            setArtworks(result.data);
+            setTotal(result.pagination.total);
+          }
+          return;
+        }
+        setArtworks(samples.slice(offset, offset + ROWS_PER_PAGE));
+      } catch {
+        if (active) {
+          setSample(true);
+          setCurrentPage(0);
+          setTotal(samples.length);
+          setArtworks(samples.slice(0, ROWS_PER_PAGE));
+        }
+      } finally {
+        clearTimeout(timer);
+        if (active) setLoading(false);
+      }
+    }
+    void load();
+    return () => { active = false; clearTimeout(timer); controller.abort(); };
+  }, [currentPage, sample]);
 
-  
   const selectedRows = useMemo(() => {
     const oneBasedPage = currentPage + 1;
     const selectedIds = getSelectedIdsForPage(oneBasedPage);
@@ -46,7 +67,7 @@ export default function ArtworkTable() {
   const onPageChange = (e: any) => {
     const newPage = e.page; // 0-based
     setCurrentPage(newPage);
-    loadPage(newPage + 1);
+
   };
 
   const onSelectionChange = (e: any) => {
@@ -65,10 +86,11 @@ export default function ArtworkTable() {
         Selected: <span className="text-blue-500">{selectedCount}</span> rows
       </h4>
 
+      {sample && <p role="status">Museum offline · Showing sample artworks</p>}
       <DataTable
         value={artworks}
         dataKey="id"
-        paginator
+        paginator={total > 0}
         rows={ROWS_PER_PAGE}
         totalRecords={total}
         lazy
@@ -93,3 +115,14 @@ export default function ArtworkTable() {
     </div>
   );
 }
+
+const samples: Artwork[] = Array.from({ length: 24 }, (_, i) => ({
+  id: -(i + 1),
+  title: ['Coast', 'Garden', 'Orchard', 'Skyline'][i % 4] + ' study ' + (i + 1),
+  place_of_origin: ['France', 'Italy', 'India'][i % 3],
+  artist_display: 'Sample artist ' + (i % 6 + 1),
+  inscriptions: 'Study ' + (i + 1),
+  date_start: 1900 + i,
+  date_end: 1900 + i,
+}));
+
